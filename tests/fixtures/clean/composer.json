@@ -1,0 +1,6 @@
+{
+    "name": "example/clean",
+    "require": {
+        "php": "^8.5"
+    }
+}

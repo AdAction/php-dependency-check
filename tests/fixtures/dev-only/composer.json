@@ -1,0 +1,16 @@
+{
+    "name": "example/dev-only",
+    "require": {
+        "php": "^8.4"
+    },
+    "require-dev": {
+        "twig/twig": "3.0.0"
+    },
+    "config": {
+        "audit": {
+            "ignore": {
+                "CVE-2022-23614": "Fixture: shows how ignored advisories are reported"
+            }
+        }
+    }
+}

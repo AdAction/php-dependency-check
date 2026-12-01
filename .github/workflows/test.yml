@@ -1,0 +1,61 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck scripts/check.sh
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Supported PHP, nothing locked.
+          - fixture: clean
+            expected: info
+          # Advisories only in require-dev, one of them ignored in composer.json.
+          - fixture: dev-only
+            expected: warning
+          # End-of-life PHP and Laravel, and advisories in production packages.
+          - fixture: alert
+            expected: alert
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the action
+        id: check
+        uses: ./
+        with:
+          working-directory: tests/fixtures/${{ matrix.fixture }}
+
+      - name: Check the level
+        env:
+          LEVEL: ${{ steps.check.outputs.level }}
+          EXPECTED: ${{ matrix.expected }}
+          REPORT: ${{ steps.check.outputs.report }}
+        run: |
+          printf '%s\n' "$REPORT"
+          if [[ "$LEVEL" != "$EXPECTED" ]]; then
+              echo "::error::expected level $EXPECTED, got $LEVEL"
+              exit 1
+          fi

@@ -1,0 +1,131 @@
+name: PHP dependency check
+description: Report when PHP and Laravel lose security support, and known advisories and abandoned packages in composer.lock.
+author: AdAction
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  working-directory:
+    description: Directory that holds composer.json and composer.lock.
+    required: false
+    default: "."
+  warn-days:
+    description: Warn when security support ends within this many days.
+    required: false
+    default: "180"
+  title:
+    description: Name of the report, shown in its first line.
+    required: false
+    default: Dependency check
+  php-version:
+    description: PHP version used to run Composer. It does not need to match your application's.
+    required: false
+    default: "8.4"
+  setup-php:
+    description: Set to "false" when PHP and Composer are already on the runner.
+    required: false
+    default: "true"
+  composer-auth:
+    description: COMPOSER_AUTH JSON. Only needed when composer.json lists a private Composer-type repository.
+    required: false
+    default: ""
+  slack-token:
+    description: Slack bot token with chat:write. When empty, nothing is posted and the report only goes to the job summary and the outputs.
+    required: false
+    default: ""
+  slack-channel:
+    description: Slack channel ID to post the report to. Required with slack-token.
+    required: false
+    default: ""
+  test-run-url:
+    description: When set, the report is marked as a test run and links to this URL (for example the pull request that triggered it).
+    required: false
+    default: ""
+
+outputs:
+  level:
+    description: "Most severe finding: info, warning or alert."
+    value: ${{ steps.check.outputs.level }}
+  report:
+    description: The report as Slack mrkdwn text.
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        SLACK_TOKEN: ${{ inputs.slack-token }}
+        SLACK_CHANNEL: ${{ inputs.slack-channel }}
+      run: |
+        if [[ -n "$SLACK_TOKEN" && -z "$SLACK_CHANNEL" ]]; then
+            echo "::error::slack-channel is required when slack-token is set"
+            exit 1
+        fi
+
+    # Pin Composer instead of using whatever the runner image ships: `audit --locked`
+    # and the `abandoned` key depend on its version. The audit needs no extensions.
+    - name: Set up PHP and Composer
+      if: inputs.setup-php == 'true'
+      uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      with:
+        php-version: ${{ inputs.php-version }}
+        tools: composer:v2
+        coverage: none
+
+    - name: Check security support and composer audit
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        WARN_DAYS: ${{ inputs.warn-days }}
+        TITLE: ${{ inputs.title }}
+        TEST_RUN_URL: ${{ inputs.test-run-url }}
+        COMPOSER_AUTH: ${{ inputs.composer-auth }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/check.sh"
+
+    - name: Build the Slack message
+      if: inputs.slack-token != ''
+      shell: bash
+      env:
+        SLACK_CHANNEL: ${{ inputs.slack-channel }}
+        REPORT: ${{ steps.check.outputs.report }}
+      run: |
+        jq -n --arg channel "$SLACK_CHANNEL" --arg text "$REPORT" \
+            '{channel: $channel, text: $text, unfurl_links: false, unfurl_media: false}' \
+            > "$RUNNER_TEMP/php-dependency-check-slack.json"
+
+    - name: Post the report to Slack
+      if: inputs.slack-token != ''
+      uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      with:
+        method: chat.postMessage
+        token: ${{ inputs.slack-token }}
+        # Fail the step when Slack rejects the post, instead of passing silently.
+        errors: true
+        payload-file-path: ${{ runner.temp }}/php-dependency-check-slack.json
+
+    # A check that stops running looks the same as "nothing to report", so say so.
+    - name: Build the failure message
+      if: failure() && inputs.slack-token != '' && inputs.slack-channel != ''
+      shell: bash
+      env:
+        SLACK_CHANNEL: ${{ inputs.slack-channel }}
+        TITLE: ${{ inputs.title }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        jq -n --arg channel "$SLACK_CHANNEL" \
+            --arg text ":x: ${TITLE} failed in *${GITHUB_REPOSITORY}*. <${RUN_URL}|View the run>" \
+            '{channel: $channel, text: $text}' \
+            > "$RUNNER_TEMP/php-dependency-check-failure.json"
+
+    - name: Report a failed check to Slack
+      if: failure() && inputs.slack-token != '' && inputs.slack-channel != ''
+      uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      with:
+        method: chat.postMessage
+        token: ${{ inputs.slack-token }}
+        errors: true
+        payload-file-path: ${{ runner.temp }}/php-dependency-check-failure.json

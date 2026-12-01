@@ -1,0 +1,11 @@
+{
+    "content-hash": "fixture",
+    "packages": [],
+    "packages-dev": [
+        {
+            "name": "twig/twig",
+            "version": "v3.0.0",
+            "type": "library"
+        }
+    ]
+}
